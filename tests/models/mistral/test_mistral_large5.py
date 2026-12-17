@@ -605,6 +605,9 @@ def test_prepare_ml5_weights_cpu_staging_and_bf16_stray_qscale():
 
 def test_ml5_kv_connector_and_ar_wide_geometry():
     assert MistralSparseMQABackend.supports_kv_connector() is True
+    assert MistralSparseMQABackend.supports_compute_capability(
+        SimpleNamespace(major=12)
+    ) is True
     for hidden_size in (3072, 5632):
         for num_tokens in (1, 16, 48, 128):
             _, cs, th = pick_geometry(hidden_size, num_tokens)
@@ -1286,6 +1289,60 @@ def test_ml5_hopper_mxfp4_quant_dispatch(
         assert isinstance(method, _DummyPacked) and method.tag is sentinel_packed
     else:
         assert isinstance(method, _DummyOnline) and method.tag is sentinel_online
+
+
+def test_ml5_sm120_mxfp4_dispatch_uses_humming(monkeypatch: pytest.MonkeyPatch):
+    from vllm.model_executor.layers.fused_moe import RoutedExperts
+    from vllm.model_executor.layers.quantization.utils.quant_utils import (
+        kMxfp8Dynamic,
+    )
+    from vllm.models.mistral.mistral_large5.nvidia import (
+        mxfp4_routed_experts as mre,
+    )
+
+    qcfg = MistralModelOptMxfp4Mxfp8RoutedExpertsConfig.from_config(
+        {
+            "quant_method": "modelopt",
+            "quantization": {
+                "quant_algo": "MXFP8",
+                "kv_cache_quant_algo": None,
+                "exclude_modules": ["*lm_head"],
+                "packed_mxfp4_routed_experts": True,
+            },
+        }
+    )
+
+    seen: dict[str, Any] = {}
+
+    class _DummyMxfp4:
+        def __init__(self, *, moe: Any, activation_key: Any = None) -> None:
+            self.moe = moe
+            self.activation_key = activation_key
+            seen["activation_key"] = activation_key
+
+    monkeypatch.setattr(mre.current_platform, "is_cuda", lambda: True)
+    monkeypatch.setattr(
+        mre.current_platform, "is_device_capability", lambda cap: False
+    )
+    monkeypatch.setattr(
+        mre.current_platform,
+        "is_device_capability_family",
+        lambda fam: fam == 120,
+    )
+    monkeypatch.setattr(mre, "Mxfp4MoEMethod", _DummyMxfp4)
+
+    fake_layer = object.__new__(RoutedExperts)
+    fake_layer.moe_config = SimpleNamespace(moe_backend="auto")
+    method = qcfg.get_quant_method(fake_layer, "model.layers.12.mlp.experts")
+
+    assert isinstance(method, _DummyMxfp4)
+    assert fake_layer.moe_config.moe_backend == "humming"
+    assert seen["activation_key"] == kMxfp8Dynamic
+
+    fake_b12x = object.__new__(RoutedExperts)
+    fake_b12x.moe_config = SimpleNamespace(moe_backend="b12x")
+    with pytest.raises(NotImplementedError, match="Humming"):
+        qcfg.get_quant_method(fake_b12x, "model.layers.12.mlp.experts")
 
 
 def test_ml5_mtp_propagates_target_max_model_len(monkeypatch: pytest.MonkeyPatch):

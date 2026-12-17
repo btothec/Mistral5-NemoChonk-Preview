@@ -225,7 +225,8 @@ class MistralSparseMQABackend(AttentionBackend):
 
     @classmethod
     def supports_compute_capability(cls, capability: DeviceCapability) -> bool:
-        return capability.major in (9, 10)
+        # SM90/SM100 run FlashMLA or Triton sparse-MQA; SM120 uses Triton.
+        return capability.major in (9, 10, 12)
 
     @classmethod
     def is_sparse(cls) -> bool:

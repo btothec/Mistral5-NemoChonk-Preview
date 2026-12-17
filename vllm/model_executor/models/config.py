@@ -2131,7 +2131,10 @@ class MistralLarge5ForCausalLMConfig(VerifyAndUpdateConfig):
 
         if (
             current_platform.is_cuda()
-            and current_platform.is_device_capability_family(100)
+            and (
+                current_platform.is_device_capability_family(100)
+                or current_platform.is_device_capability_family(120)
+            )
             and (mm_config := model_config.multimodal_config) is not None
             and mm_config.mm_encoder_attn_backend is None
         ):

@@ -503,6 +503,30 @@ class MistralModelOptMxfp4Mxfp8RoutedExpertsConfig(ModelOptMxFp8Config):
                 if self.packed_routed_experts:
                     return Mxfp4MoEMethod(moe=layer.moe_config)
                 return MistralHopperOnlineMxfp4MoEMethod(moe=layer.moe_config)
+            if (
+                current_platform.is_cuda()
+                and current_platform.is_device_capability_family(120)
+            ):
+                # SM12x (RTX PRO 6000 Blackwell Workstation, RTX PRO 4000
+                # Blackwell, DGX Spark) has no SM100/SM103 CuTe-DSL MXFP4
+                # expert kernels. Route packed checkpoints through Humming,
+                # which implements ML5's exact tanh-clamped squared-ReLU
+                # activation and supports SM120/SM121.
+                if not self.packed_routed_experts:
+                    raise NotImplementedError(
+                        "ML5 MXFP4 routed experts on SM12x currently require a "
+                        "packed MXFP4 checkpoint (packed_mxfp4_routed_experts)."
+                    )
+                if layer.moe_config.moe_backend == "auto":
+                    layer.moe_config.moe_backend = "humming"
+                elif layer.moe_config.moe_backend != "humming":
+                    raise NotImplementedError(
+                        "ML5 MXFP4 routed experts on SM12x require the Humming "
+                        "MoE backend; pass --moe-backend humming or omit it."
+                    )
+                return Mxfp4MoEMethod(
+                    moe=layer.moe_config, activation_key=kMxfp8Dynamic
+                )
             return MistralMxfp4Mxfp8BF16MoEMethod(
                 moe=layer.moe_config, packed=self.packed_routed_experts
             )
